@@ -146,8 +146,10 @@ object ImmutableDecoders {
    * @return
    *   true if line contains key-value syntax
    */
-  private def isKeyValueLine(line: ParsedLine): Boolean = {
-    val content = line.content
+  private def isKeyValueLine(line: ParsedLine): Boolean =
+    isKeyValueContent(line.content)
+
+  private def isKeyValueContent(content: String): Boolean = {
     content.headOption match {
     case Some('"') =>
       val closing = Parser.findClosingQuote(content, 0)
@@ -155,6 +157,9 @@ object ImmutableDecoders {
     case _ => content.contains(Constants.Colon)
     }
   }
+
+  private def isListItemContent(content: String): Boolean =
+    content == Constants.ListItemMarker || content.startsWith(Constants.ListItemPrefix)
 
   /**
    * Check if content is array header after hyphen.
@@ -192,7 +197,15 @@ object ImmutableDecoders {
       options: DecodeOptions,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
     Validation.validateDepth(baseDepth, options)
+    decodeObjectFields(cursor, baseDepth, options, VectorMap.empty)
+  }
 
+  private def decodeObjectFields(
+      cursor: ImmutableLineCursor,
+      baseDepth: Int,
+      options: DecodeOptions,
+      initialAcc: VectorMap[String, JsonValue],
+  )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
     @tailrec
     def collectFields(
         current: ImmutableLineCursor,
@@ -207,8 +220,38 @@ object ImmutableDecoders {
       }
     }
 
-    val (fields, finalCursor) = collectFields(cursor, VectorMap.empty)
+    val (fields, finalCursor) = collectFields(cursor, initialAcc)
     (JObj(fields), finalCursor)
+  }
+
+  private def decodeListItem(
+      line: ParsedLine,
+      nextCursor: ImmutableLineCursor,
+      depth: Int,
+      options: DecodeOptions,
+  )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
+    val isStrict = strictness == Strictness.Strict
+    val content =
+      if (line.content == Constants.ListItemMarker) ""
+      else line.content.substring(Constants.ListItemPrefix.length).trim
+
+    if (content.isEmpty) (JObj(VectorMap.empty), nextCursor)
+    else
+      Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
+      case Some((header, inline)) if header.info.key.isEmpty =>
+        if (header.hasExplicitFields)
+          Scope.reject(line, "A table in a list needs a key")
+        decodeArrayFromHeader(header, inline, nextCursor, depth, options, 1, allowFallback = false)
+
+      case _ if !isKeyValueContent(content) =>
+        (parsePrimitiveWithValidation(content, options), nextCursor)
+
+      case _ =>
+        val firstDepth = depth + 1
+        Validation.validateDepth(firstDepth, options)
+        val (first, afterFirst) = parseKeyValueContent(content, nextCursor, firstDepth, options)
+        decodeObjectFields(afterFirst, firstDepth, options, VectorMap(first.key -> first.value))
+      }
   }
 
   /**
@@ -237,36 +280,45 @@ object ImmutableDecoders {
 
     lineOpt match {
     case Some(line) =>
-      val isStrict = options.strictness == Strictness.Strict
-      Parser.parseTabularHeaderLine(line.content, Delimiter.Comma, isStrict) match {
-      case Some((header, inline)) if header.info.key.nonEmpty =>
-        val (value, finalCursor) =
-          decodeArrayFromHeader(
-            header,
-            inline,
-            nextCursor,
-            baseDepth,
-            options,
-            1,
-            allowFallback = false,
-          )
-        (KeyValueParse(header.info.key.get, value, baseDepth), finalCursor)
-      case _ =>
-        val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
-        val rest = line.content.substring(restIdx).trim
-
-        if (rest.nonEmpty) {
-          // Inline value
-          val value = parsePrimitiveWithValidation(rest, options)
-          (KeyValueParse(key, value, baseDepth), nextCursor)
-        } else {
-          // Value on next line(s)
-          val (value, finalCursor) = decodeValue(nextCursor, baseDepth + 1, options)
-          (KeyValueParse(key, value, baseDepth), finalCursor)
-        }
-      }
+      parseKeyValueContent(line.content, nextCursor, baseDepth, options)
 
     case None => throw DecodeError.Unexpected("Unexpected end of input")
+    }
+  }
+
+  private def parseKeyValueContent(
+      content: String,
+      nextCursor: ImmutableLineCursor,
+      baseDepth: Int,
+      options: DecodeOptions,
+  )(implicit strictness: Strictness): (KeyValueParse, ImmutableLineCursor) = {
+    val isStrict = options.strictness == Strictness.Strict
+    Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
+    case Some((header, inline)) if header.info.key.nonEmpty =>
+      val (value, finalCursor) =
+        decodeArrayFromHeader(
+          header,
+          inline,
+          nextCursor,
+          baseDepth,
+          options,
+          1,
+          allowFallback = false,
+        )
+      (KeyValueParse(header.info.key.get, value, baseDepth), finalCursor)
+    case _ =>
+      val (key, restIdx) = Parser.parseKeyToken(content, 0)
+      val rest = content.substring(restIdx).trim
+
+      if (rest.nonEmpty) {
+        // Inline value
+        val value = parsePrimitiveWithValidation(rest, options)
+        (KeyValueParse(key, value, baseDepth), nextCursor)
+      } else {
+        // Value on next line(s)
+        val (value, finalCursor) = decodeValue(nextCursor, baseDepth + 1, options)
+        (KeyValueParse(key, value, baseDepth), finalCursor)
+      }
     }
   }
 
@@ -301,33 +353,36 @@ object ImmutableDecoders {
     case Some(line) if line.depth == depth =>
       val content = line.content
 
-      // Check for array header
-      Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
-      case Some((header, inline)) =>
-        val rowOffset = if (listContext && header.hasExplicitFields) 2 else 1
-        val allowFallback = listContext && rowOffset > 1
-        decodeArrayFromHeader(
-          header,
-          inline,
-          cursor.advance,
-          depth,
-          options,
-          rowOffset,
-          allowFallback,
-        )
+      if (listContext && isListItemContent(content))
+        decodeListItem(line, cursor.advance, depth, options)
+      else
+        // Check for keyless array/keyed header (keyed headers with a field key are object fields)
+        Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
+        case Some((header, inline)) if header.info.key.isEmpty =>
+          val rowOffset = if (listContext && header.hasExplicitFields) 2 else 1
+          val allowFallback = listContext && rowOffset > 1
+          decodeArrayFromHeader(
+            header,
+            inline,
+            cursor.advance,
+            depth,
+            options,
+            rowOffset,
+            allowFallback,
+          )
 
-      case None if content.startsWith(Constants.ListItemPrefix) =>
-        // List array
-        decodeListArray(cursor, depth, options)
+        case None if content.startsWith(Constants.ListItemPrefix) =>
+          // List array
+          decodeListArray(cursor, depth, options)
 
-      case None =>
-        // Object or primitive
-        if (isKeyValueLine(line)) decodeObject(cursor, depth, options)
-        else {
-          val value = parsePrimitiveWithValidation(content.trim, options)
-          (value, cursor.advance)
+        case _ =>
+          // Object or primitive
+          if (isKeyValueLine(line)) decodeObject(cursor, depth, options)
+          else {
+            val value = parsePrimitiveWithValidation(content.trim, options)
+            (value, cursor.advance)
+          }
         }
-      }
 
     case None =>
       // End of input
@@ -368,7 +423,7 @@ object ImmutableDecoders {
       allowFallback: Boolean,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
     val info = header.info
-    Validation.validateArrayLength(info.length, options)
+    Validation.validateDeclaredLength(info.length, options)
 
     inline match {
     case Some(values) =>
@@ -377,6 +432,16 @@ object ImmutableDecoders {
       Validation.assertExpectedCount(tokens.length, info.length, "array items")
       val elements = tokens.map(t => parsePrimitiveWithValidation(t.trim, options))
       (JArray(elements), cursor)
+
+    case None if header.isKeyed =>
+      decodeKeyedTableWithFallback(
+        cursor,
+        header,
+        baseDepth,
+        options,
+        rowDepthOffset,
+        allowFallback,
+      )
 
     case None if header.hasExplicitFields =>
       // Tabular array
@@ -542,14 +607,62 @@ object ImmutableDecoders {
       primaryOffset: Int,
       allowFallback: Boolean,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
-    val effectiveOffset =
-      if (!allowFallback) primaryOffset
-      else
-        cursor.peek.map(_.depth) match {
-        case Some(d) if d > baseDepth && d != baseDepth + primaryOffset => d - baseDepth
-        case _                                                          => primaryOffset
-        }
+    val effectiveOffset = resolveRowDepthOffset(cursor, baseDepth, primaryOffset, allowFallback)
     decodeTabularArray(cursor, header, baseDepth, options, effectiveOffset)
+  }
+
+  private def resolveRowDepthOffset(
+      cursor: ImmutableLineCursor,
+      baseDepth: Int,
+      primaryOffset: Int,
+      allowFallback: Boolean,
+  ): Int =
+    if (!allowFallback) primaryOffset
+    else
+      cursor.peek.map(_.depth) match {
+      case Some(d) if d > baseDepth && d != baseDepth + primaryOffset => d - baseDepth
+      case _                                                          => primaryOffset
+      }
+
+  private def decodeKeyedTableWithFallback(
+      cursor: ImmutableLineCursor,
+      header: ParsedTabularHeader,
+      baseDepth: Int,
+      options: DecodeOptions,
+      primaryOffset: Int,
+      allowFallback: Boolean,
+  )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
+    val effectiveOffset = resolveRowDepthOffset(cursor, baseDepth, primaryOffset, allowFallback)
+    val info = header.info
+    val declaredDepth = baseDepth + effectiveOffset
+    val rowDepth = cursor.peek.map(_.depth).filter(_ > baseDepth).getOrElse(declaredDepth)
+
+    @tailrec
+    def collectEntries(
+        current: ImmutableLineCursor,
+        acc: VectorMap[String, JsonValue],
+        count: Int,
+    ): (VectorMap[String, JsonValue], ImmutableLineCursor) =
+      current.peek match {
+      case Some(line) if line.depth < declaredDepth =>
+        (acc, current)
+      case Some(line) if line.depth != rowDepth =>
+        Scope.reject(line, s"Expected a line at depth $rowDepth, but found depth ${line.depth}")
+      case Some(line) =>
+        Validation.validateNextItem(count, info.length, "keyed entry rows", options)
+        val (entryKey, cells) = TabularRows.parseEntryRow(line, header)
+        if (options.strictness == Strictness.Strict && acc.contains(entryKey))
+          Scope.reject(line, s"Duplicate entry key '$entryKey' in keyed tabular object")
+        val jsonVals = Parser.mapRowValuesToPrimitives(cells)
+        val entryObj = TabularLayout.materializeRow(jsonVals, header.fields)
+        collectEntries(current.advance, acc.updated(entryKey, entryObj), count + 1)
+      case None =>
+        (acc, current)
+      }
+
+    val (entries, finalCursor) = collectEntries(cursor, VectorMap.empty, 0)
+    Validation.assertExpectedCount(entries.size, info.length, "keyed entry rows")
+    (JObj(entries), finalCursor)
   }
 
   /**

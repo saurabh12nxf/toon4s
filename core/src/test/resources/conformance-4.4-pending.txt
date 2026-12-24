@@ -1,7 +1,3 @@
-syntax error: decode/arrays-primitive/decodes the inline element [] as a string, not an empty array
-header error: decode/blank-lines/accepts blank lines after list, tabular, and keyed scopes end, at root and in a nested object
-header error: decode/blank-lines/ignores blank lines between tabular rows and entry rows in non-strict mode
-header error: decode/blank-lines/accepts blank line between header and first entry row
 range error: decode/comments/strips comment lines after the header and between tabular rows
 syntax error: decode/comments/strips comment line whose indentation is not a multiple of indentSize
 syntax error: decode/comments/strips outdented comment inside nested object scope without closing it
@@ -13,26 +9,8 @@ wrong value: decode/comments/decodes a hash-leading root line as a comment, yiel
 no error: decode/comments/throws when a stripped hash-leading row breaks the declared count
 wrong value: decode/comments/strips a hash-leading row as a comment in non-strict mode
 syntax error: decode/delimiters/matches a delimiter, colon, space, or comment marker followed by a combining mark as syntax
-header error: decode/indentation-errors/adopts the depth of a jumped first line in non-strict mode
-header error: decode/objects-keyed/parses keyed tabular objects
-header error: decode/objects-keyed/parses a keyless keyed header as a root object
-header error: decode/objects-keyed/parses nested field groups in keyed headers
-header error: decode/objects-keyed/parses keyed headers with the pipe and tab delimiters
-header error: decode/objects-keyed/parses quoted entry keys
-header error: decode/objects-keyed/parses a quoted entry key containing a colon
-header error: decode/objects-keyed/treats a key-value line at the header's depth as a sibling after entries end
-header error: decode/objects-keyed/splits an entry row at its first unquoted colon before delimiter or header parsing
-header error: decode/objects-keyed/decodes the cell token [] as a string, not an empty array
-header error: decode/objects-keyed/accepts a declared entry count of zero
-header error: decode/objects-keyed/parses quoted cells containing the active delimiter
-header error: decode/objects-keyed/parses a keyed header on a hyphen line
-header error: decode/objects-keyed/ignores comment lines between entry rows
-header error: decode/objects-keyed/applies last-write-wins for duplicate entry keys in non-strict mode
-header error: decode/objects-keyed/accepts entry keys outside the encoder unquoted-key pattern
-header error: decode/objects-keyed/decodes every entry row whatever the declared count in non-strict mode
-header error: decode/objects/materializes __proto__ entry key as an ordinary own key
+range error: decode/objects-keyed/ignores comment lines between entry rows
 syntax error: decode/objects/parses a quoted key followed by spaces before the colon
-header error: decode/objects/parses an empty unquoted key as the empty key
 no error: decode/validation-errors/throws on a tab after a quoted value's closing quote
 wrong value: decode/whitespace/keeps a leading NBSP and a trailing tab in unquoted values
 wrong value: decode/whitespace/preserves NBSP and tab around inline array tokens
@@ -44,14 +22,6 @@ syntax error: decode/whitespace/removes a byte-order mark before a comment line
 wrong value: encode/arrays-nested/quotes hash-leading string as list item
 wrong value: encode/arrays-primitive/quotes hash-leading string in inline array
 wrong value: encode/arrays-tabular/quotes hash-leading string in tabular cell
-wrong value: encode/objects-keyed/encodes objects of uniform objects in keyed tabular form
-wrong value: encode/objects-keyed/encodes an eligible root object with a keyless keyed header
-wrong value: encode/objects-keyed/collapses uniform nested object columns inside keyed headers
-wrong value: encode/objects-keyed/orders fields by the first entry value's encounter order
-wrong value: encode/objects-keyed/uses the active delimiter in keyed headers and entry-row cells
-wrong value: encode/objects-keyed/quotes entry keys per key encoding
-wrong value: encode/objects-keyed/quotes entry-row cells containing the active delimiter
-wrong value: encode/objects-keyed/emits a keyed header on the hyphen line when it is the first field of a list item
 wrong value: encode/objects/quotes hash-leading string in object field value
 wrong value: encode/primitives/escapes U+0004, U+0008, and U+000C via \uXXXX and keeps DEL, U+0085, and U+2028 literal in quoted strings
 wrong value: encode/primitives/quotes leading-plus numeric-like string
