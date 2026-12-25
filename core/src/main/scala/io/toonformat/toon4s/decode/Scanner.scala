@@ -56,7 +56,7 @@ object Scanner {
 
   private def scan(source: Iterator[String], indentSize: Int, strict: Boolean): ScanResult = {
     val (blanks, lines) = source.zipWithIndex
-      .map { case (raw, index) => toLine(raw, index + 1, indentSize, strict) }
+      .map { case (raw, index) => parseLine(raw, index + 1, indentSize, strict) }
       .toVector
       .partitionMap(identity)
     ScanResult(lines, blanks)
@@ -68,7 +68,7 @@ object Scanner {
    * Strict mode allows only whole levels of spaces, even on a line without content. In lenient mode
    * a tab counts as one level, and spaces that do not fill a level are ignored.
    */
-  private def toLine(
+  private[decode] def parseLine(
       raw: String,
       lineNumber: Int,
       indentSize: Int,
