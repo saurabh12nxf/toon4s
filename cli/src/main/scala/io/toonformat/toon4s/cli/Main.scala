@@ -10,7 +10,7 @@ import java.io.{
 }
 import java.nio.ByteBuffer
 import java.nio.charset.{CodingErrorAction, StandardCharsets}
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.decode.{JsonEvent, Streaming}
@@ -156,6 +156,10 @@ object Main {
       .onUnmappableCharacter(CodingErrorAction.REPORT)
     val isStdin = config.input.toString == "-"
 
+    val sameFile = !isStdin && config.output.exists { out =>
+      scala.util.Try(Files.exists(out) && Files.isSameFile(config.input, out)).getOrElse(false)
+    }
+
     val readerTry = scala.util.Try {
       val stream = if (isStdin) System.in else Files.newInputStream(config.input)
       new BufferedReader(new InputStreamReader(stream, decoder))
@@ -167,14 +171,23 @@ object Main {
     case scala.util.Success(reader) =>
       var outWriter: Writer = null
       var ownsOutWriter = false
+      var tempOutput: Option[Path] = None
+      var succeeded = false
       try {
         def ensureWriter(): Writer = {
           if (outWriter == null) {
             outWriter = config.output match {
             case Some(path) =>
-              Option(path.getParent).foreach(p => Files.createDirectories(p))
+              val parent = Option(path.getParent).getOrElse(Paths.get("."))
+              Files.createDirectories(parent)
               ownsOutWriter = true
-              Files.newBufferedWriter(path, StandardCharsets.UTF_8)
+              if (sameFile) {
+                val tmp = Files.createTempFile(parent, ".toon4s-", ".tmp")
+                tempOutput = Some(tmp)
+                Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)
+              } else {
+                Files.newBufferedWriter(path, StandardCharsets.UTF_8)
+              }
             case None =>
               new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))
             }
@@ -204,6 +217,17 @@ object Main {
           val w = ensureWriter()
           if (config.output.isEmpty) w.write('\n')
           w.flush()
+          if (ownsOutWriter) {
+            outWriter.close()
+            outWriter = null
+          }
+          if (!isStdin) reader.close()
+          (tempOutput, config.output) match {
+          case (Some(tmp), Some(dest)) =>
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
+          case _ => ()
+          }
+          succeeded = true
           Right(())
         }
       } catch {
@@ -213,6 +237,7 @@ object Main {
       } finally {
         if (ownsOutWriter && outWriter != null) scala.util.Try(outWriter.close())
         if (!isStdin) scala.util.Try(reader.close())
+        if (!succeeded) tempOutput.foreach(tmp => scala.util.Try(Files.deleteIfExists(tmp)))
       }
     }
   }

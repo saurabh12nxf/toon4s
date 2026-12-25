@@ -86,13 +86,18 @@ private[decode] object IncrementalDecoder {
   sealed private trait Step
 
   private object Step {
+
     final case class Emit(event: JsonEvent, next: State) extends Step
+
     case object Finished extends Step
+
   }
 
   sealed private trait BuildFrame
+
   final private case class BuildObj(fields: VectorMap[String, JsonValue], key: Option[String])
       extends BuildFrame
+
   final private case class BuildArr(items: Vector[JsonValue]) extends BuildFrame
 
   def iterate(
@@ -180,8 +185,11 @@ private[decode] object IncrementalDecoder {
       options: DecodeOptions,
       retainKeyQuoting: Boolean,
   ) extends Iterator[DecodeResult[JsonEvent]] {
+
     private var state: State = State(Init, Nil)
+
     private var prefetched: Option[DecodeResult[JsonEvent]] = None
+
     private var completed = false
 
     override def hasNext: Boolean = {
@@ -212,6 +220,7 @@ private[decode] object IncrementalDecoder {
         case NonFatal(other) =>
           prefetched = Some(Left(DecodeError.Unexpected(other.getMessage)))
       }
+
   }
 
   @tailrec
@@ -378,7 +387,11 @@ private[decode] object IncrementalDecoder {
             )
           case _ =>
             val itemObj =
-              ObjectFrame(Scope.at(scope.depth + 1), Set.empty, options.strictness == Strictness.Strict)
+              ObjectFrame(
+                Scope.at(scope.depth + 1),
+                Set.empty,
+                options.strictness == Strictness.Strict,
+              )
             Step.Emit(
               JsonEvent.StartObject,
               State(
